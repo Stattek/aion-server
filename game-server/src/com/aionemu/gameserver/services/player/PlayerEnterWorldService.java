@@ -36,7 +36,7 @@ import com.aionemu.gameserver.model.house.PlayerScript;
 import com.aionemu.gameserver.model.items.storage.IStorage;
 import com.aionemu.gameserver.model.items.storage.Storage;
 import com.aionemu.gameserver.model.items.storage.StorageType;
-import com.aionemu.gameserver.model.siege.FortressLocation;
+import com.aionemu.gameserver.model.siege.SiegeLocation;
 import com.aionemu.gameserver.model.skill.PlayerSkillEntry;
 import com.aionemu.gameserver.model.team.alliance.PlayerAllianceService;
 import com.aionemu.gameserver.model.team.group.PlayerGroupService;
@@ -73,6 +73,8 @@ import com.aionemu.gameserver.utils.collections.FixedElementCountSplitList;
 import com.aionemu.gameserver.utils.collections.SplitList;
 import com.aionemu.gameserver.utils.stats.AbyssRankEnum;
 import com.aionemu.gameserver.world.World;
+import com.aionemu.gameserver.world.WorldMapType;
+import com.aionemu.gameserver.world.WorldPosition;
 
 /**
  * @author ATracer, Neon
@@ -237,7 +239,6 @@ public final class PlayerEnterWorldService {
 			player.getTitleList().setBonusTitle(pcd.getBonusTitleId());
 		}
 		client.sendPacket(SM_MOTION.list(player.getMotions().getMotions().values()));
-		client.sendPacket(new SM_AFTER_TIME_CHECK_4_7_5());// it is also sent after enter world check
 
 		byte[] uiSettings = player.getPlayerSettings().getUiSettings();
 		byte[] shortcuts = player.getPlayerSettings().getShortcuts();
@@ -409,11 +410,19 @@ public final class PlayerEnterWorldService {
 	}
 
 	private static boolean validateFortressZone(Player player) {
-		FortressLocation fortress = SiegeService.getInstance().findFortress(player.getWorldId(), player.getX(), player.getY(), player.getZ());
-		if (fortress != null && fortress.isVulnerable() && fortress.isEnemy(player)) {
+		if (WorldMapType.isPanesterraMap(player.getWorldId()))
+			return PanesterraService.getInstance().validateLoginPosition(player);
+		SiegeLocation location = SiegeService.getInstance().findFortressOrOutpost(player.getWorldId(), player.getX(), player.getY(), player.getZ());
+		if (location != null && SiegeService.getInstance().isSiegeStartingOrActive(location) && location.isEvictable(player)) {
+			WorldPosition exit = location.findEnemyExit(player);
+			if (exit != null) { // no matter when the player logged out, so reconnecting during the siege doesn't bring him back inside either
+				World.getInstance().setPosition(player, exit.getMapId(), exit.getInstanceId(), exit.getX(), exit.getY(), exit.getZ(), exit.getHeading());
+				return false;
+			}
+			var siege = SiegeService.getInstance().getSiege(location);
 			long lastOnlineMillis = player.getCommonData().getLastOnline() == null ? 0 : player.getCommonData().getLastOnline().getTime();
 			// only relocate if the player logged out before siege start (online enemies automatically get teleported outside the fortress)
-			if (lastOnlineMillis < SiegeService.getInstance().getSiege(fortress).getStartTime()) {
+			if (siege == null || lastOnlineMillis < siege.getStartTime()) {
 				BindPointPosition bind = player.getBindPoint();
 				if (bind != null) {
 					World.getInstance().setPosition(player, bind.getMapId(), bind.getX(), bind.getY(), bind.getZ(), bind.getHeading());
@@ -471,14 +480,14 @@ public final class PlayerEnterWorldService {
 				continue;
 			IStorage storage = player.getStorage(i);
 			if (storage == null || storage.getItemsWithKinah().size() == 0) {
-				client.sendPacket(new SM_WAREHOUSE_INFO(null, i, 0, true, player));
+				client.sendPacket(new SM_WAREHOUSE_INFO(null, i, 0, true));
 				continue;
 			}
 			SplitList<Item> warehouseItemSplitList = new FixedElementCountSplitList<>(storage.getItemsWithKinah(), true, 10);
 			int storageType = i;
-			warehouseItemSplitList.forEach(part -> client.sendPacket(new SM_WAREHOUSE_INFO(part, storageType, 0, part.isFirst(), player)));
-			client.sendPacket(new SM_WAREHOUSE_INFO(null, storageType, 0, false, player));
-			client.sendPacket(new SM_WAREHOUSE_INFO(null, i, 0, false, player));
+			warehouseItemSplitList.forEach(part -> client.sendPacket(new SM_WAREHOUSE_INFO(part, storageType, 0, part.isFirst())));
+			client.sendPacket(new SM_WAREHOUSE_INFO(null, storageType, 0, false));
+			client.sendPacket(new SM_WAREHOUSE_INFO(null, i, 0, false));
 		}
 	}
 }

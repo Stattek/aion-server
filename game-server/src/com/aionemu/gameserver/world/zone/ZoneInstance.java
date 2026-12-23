@@ -1,9 +1,9 @@
 package com.aionemu.gameserver.world.zone;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 import com.aionemu.gameserver.ai.AIState;
@@ -14,7 +14,6 @@ import com.aionemu.gameserver.model.geometry.Area;
 import com.aionemu.gameserver.model.templates.zone.ZoneClassName;
 import com.aionemu.gameserver.model.templates.zone.ZoneInfo;
 import com.aionemu.gameserver.model.templates.zone.ZoneTemplate;
-import com.aionemu.gameserver.questEngine.task.checker.ZoneChecker;
 import com.aionemu.gameserver.utils.collections.CollectionUtil;
 import com.aionemu.gameserver.world.zone.handler.AdvancedZoneHandler;
 import com.aionemu.gameserver.world.zone.handler.ZoneHandler;
@@ -26,7 +25,7 @@ public class ZoneInstance {
 
 	private final ZoneInfo template;
 	private final int mapId;
-	private final Map<Integer, Creature> creatures = new HashMap<>();
+	private final Set<Creature> creatures = ConcurrentHashMap.newKeySet();
 	private final List<ZoneHandler> handlers;
 	private boolean ignoreRegularNpcs = true;
 
@@ -60,12 +59,11 @@ public class ZoneInstance {
 	 * @return true if this zone is irrelevant to the creature, meaning that it should not be tracked by it
 	 */
 	public boolean isIgnored(Creature creature) {
-		return ignoreRegularNpcs && creature instanceof Npc npc && !(npc instanceof SummonedObject<?>)
-			&& !npc.getAi().getName().equals(ZoneChecker.FOLLOWING_AI_NAME);
+		return ignoreRegularNpcs && creature instanceof Npc && !(creature instanceof SummonedObject<?>);
 	}
 
 	public synchronized boolean onEnter(Creature creature) {
-		if (creatures.putIfAbsent(creature.getObjectId(), creature) != null)
+		if (!creatures.add(creature))
 			return false;
 		creature.getController().onEnterZone(this);
 		for (ZoneHandler handler : handlers)
@@ -74,7 +72,7 @@ public class ZoneInstance {
 	}
 
 	public synchronized boolean onLeave(Creature creature) {
-		if (creatures.remove(creature.getObjectId()) == null)
+		if (!creatures.remove(creature))
 			return false;
 		creature.getController().onLeaveZone(this);
 		for (ZoneHandler handler : handlers)
@@ -83,7 +81,7 @@ public class ZoneInstance {
 	}
 
 	public boolean onDie(Creature attacker, Creature target) {
-		if (!creatures.containsKey(target.getObjectId()))
+		if (!creatures.contains(target))
 			return false;
 		for (ZoneHandler handler : handlers) {
 			if (handler instanceof AdvancedZoneHandler advancedZoneHandler) {
@@ -95,7 +93,7 @@ public class ZoneInstance {
 	}
 
 	public boolean isInsideCreature(Creature creature) {
-		return creatures.containsKey(creature.getObjectId());
+		return isIgnored(creature) ? creature.isSpawned() && revalidate(creature) : creatures.contains(creature);
 	}
 
 	public boolean isInsideCoordinate(float x, float y, float z) {
@@ -113,7 +111,7 @@ public class ZoneInstance {
 	}
 
 	public void forEach(Consumer<Creature> action) {
-		CollectionUtil.forEach(creatures.values(), action);
+		CollectionUtil.forEach(creatures, action);
 	}
 
 	public boolean isDominionZone() {

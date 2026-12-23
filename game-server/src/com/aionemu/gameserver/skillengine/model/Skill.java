@@ -41,8 +41,10 @@ import com.aionemu.gameserver.skillengine.SkillEngine;
 import com.aionemu.gameserver.skillengine.action.Action;
 import com.aionemu.gameserver.skillengine.action.Actions;
 import com.aionemu.gameserver.skillengine.condition.ChainCondition;
+import com.aionemu.gameserver.skillengine.condition.Condition;
 import com.aionemu.gameserver.skillengine.condition.Conditions;
 import com.aionemu.gameserver.skillengine.condition.SkillChargeCondition;
+import com.aionemu.gameserver.skillengine.condition.TargetFlyingCondition;
 import com.aionemu.gameserver.skillengine.effect.AbnormalState;
 import com.aionemu.gameserver.skillengine.properties.FirstTargetAttribute;
 import com.aionemu.gameserver.skillengine.properties.Properties;
@@ -60,6 +62,11 @@ import com.aionemu.gameserver.utils.audit.AuditLogger;
 public class Skill {
 
 	private static final Logger log = LoggerFactory.getLogger(Skill.class);
+
+	/**
+	 * A player's move this soon after the cast start does not cancel the cast.
+	 */
+	public static final int MOVE_CANCEL_GRACE_MILLIS = 100;
 
 	private final List<Creature> effectedList;
 	private Creature firstTarget;
@@ -147,7 +154,7 @@ public class Skill {
 			return false;
 		}
 
-		if (!preCastCheck())
+		if (!preCastCheck(castState))
 			return false;
 
 		if (castState == CastState.CAST_START && isInvalidRecall())
@@ -319,6 +326,8 @@ public class Skill {
 				effector.getAi().setSubStateIfNot(AISubState.CAST);
 		}
 
+		if (effector instanceof Player && (skillMethod == SkillMethod.CAST || skillMethod == SkillMethod.ITEM))
+			moveListener.ignoreMovesUntil(castStartTime + MOVE_CANCEL_GRACE_MILLIS);
 		effector.getObserveController().attach(moveListener);
 
 		if (effector instanceof Npc npc) {
@@ -869,9 +878,14 @@ public class Skill {
 	/**
 	 * Check all conditions before starting cast
 	 */
-	private boolean preCastCheck() {
-		Conditions skillConditions = skillTemplate.getStartconditions();
-		return skillConditions == null || skillConditions.validate(this);
+	private boolean preCastCheck(CastState castState) {
+		Conditions conditions = skillTemplate.getStartconditions();
+		if (conditions == null)
+			return true;
+		Condition failedCondition = conditions.findFailedCondition(this);
+		if (castState == CastState.CAST_START && failedCondition instanceof TargetFlyingCondition && effector instanceof Player player)
+			PacketSendUtility.sendPacket(player, SM_SYSTEM_MESSAGE.STR_INVALID_TARGET());
+		return failedCondition == null;
 	}
 
 	/**
@@ -900,66 +914,38 @@ public class Skill {
 		boostSkillCost = value;
 	}
 
-	/**
-	 * @return the changeMpConsumptionValue
-	 */
 	public int getBoostSkillCost() {
 		return boostSkillCost;
 	}
 
-	/**
-	 * @return the effectedList
-	 */
 	public List<Creature> getEffectedList() {
 		return effectedList;
 	}
 
-	/**
-	 * @return the effector
-	 */
 	public Creature getEffector() {
 		return effector;
 	}
 
-	/**
-	 * @return the skillLevel
-	 */
 	public int getSkillLevel() {
 		return skillLevel;
 	}
 
-	/**
-	 * @return the skillId
-	 */
 	public int getSkillId() {
 		return skillTemplate.getSkillId();
 	}
 
-	/**
-	 * @return the conditionChangeListener
-	 */
 	public StartMovingListener getMoveListener() {
 		return moveListener;
 	}
 
-	/**
-	 * @return the skillTemplate
-	 */
 	public SkillTemplate getSkillTemplate() {
 		return skillTemplate;
 	}
 
-	/**
-	 * @return the firstTarget
-	 */
 	public Creature getFirstTarget() {
 		return firstTarget;
 	}
 
-	/**
-	 * @param firstTarget
-	 *          the firstTarget to set
-	 */
 	public void setFirstTarget(Creature firstTarget) {
 		this.firstTarget = firstTarget;
 	}
@@ -971,9 +957,6 @@ public class Skill {
 		return skillTemplate.getActivationAttribute() == ActivationAttribute.PASSIVE;
 	}
 
-	/**
-	 * @return the firstTargetRangeCheck
-	 */
 	public boolean isFirstTargetRangeCheck() {
 		return firstTargetRangeCheck;
 	}
@@ -1022,10 +1005,6 @@ public class Skill {
 		return getFirstTargetAttribute() == FirstTargetAttribute.POINT;
 	}
 
-	/**
-	 * @param firstTargetRangeCheck
-	 *          the firstTargetRangeCheck to set
-	 */
 	public void setFirstTargetRangeCheck(boolean firstTargetRangeCheck) {
 		this.firstTargetRangeCheck = firstTargetRangeCheck;
 	}
